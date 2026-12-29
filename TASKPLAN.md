@@ -273,17 +273,17 @@ development dan Flask berhasil terhubung ke MySQL.
 
 ### Fase 2 --- Desain database dan kontrak API
 
--   [ ] Menyusun ERD.
--   [ ] Menentukan tabel pengguna, role, permission, dan audit log.
--   [ ] Menentukan tabel posyandu dan penugasan kader.
--   [ ] Menentukan tabel orang tua/wali dan balita.
--   [ ] Menentukan tabel pengukuran, pemeriksaan, dan imunisasi.
--   [ ] Menentukan relasi, foreign key, index, dan aturan penghapusan
+-   [x] Menyusun ERD. *(lihat `database/ERD.md`)*
+-   [x] Menentukan tabel pengguna, role, permission, dan audit log.
+-   [x] Menentukan tabel posyandu dan penugasan kader.
+-   [x] Menentukan tabel orang tua/wali dan balita.
+-   [x] Menentukan tabel pengukuran, pemeriksaan, dan imunisasi.
+-   [x] Menentukan relasi, foreign key, index, dan aturan penghapusan
     data.
--   [ ] Menyusun standar pagination, filtering, sorting, dan error
-    response.
--   [ ] Menulis OpenAPI Specification.
--   [ ] Menentukan format tanggal, zona waktu, satuan pengukuran, dan
+-   [x] Menyusun standar pagination, filtering, sorting, dan error
+    response. *(lihat `packages/api-contracts/api-standards.md`)*
+-   [x] Menulis OpenAPI Specification. *(lihat `packages/api-contracts/openapi.yaml`)*
+-   [x] Menentukan format tanggal, zona waktu, satuan pengukuran, dan
     validasi data.
 
 **Kriteria selesai:** ERD disetujui dan kontrak API dapat digunakan oleh

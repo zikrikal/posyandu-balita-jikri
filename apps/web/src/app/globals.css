@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-maroon-50: #fdf2f4;
+  --color-maroon-100: #fce7eb;
+  --color-maroon-200: #f9d0d9;
+  --color-maroon-300: #f4a9ba;
+  --color-maroon-400: #ec7693;
+  --color-maroon-500: #df486f;
+  --color-maroon-600: #c72a54;
+  --color-maroon-700: #a41e43;
+  --color-maroon-800: #80162b;
+  --color-maroon-900: #691527;
+  --color-maroon-950: #3d0814;
+
+  --color-teal-600: #0f766e;
+  --color-teal-100: #ccfbf1;
+  --color-gold-600: #b45309;
+  --color-gold-100: #fef3c7;
+
+  --color-surface-canvas: #faf7f8;
+  --color-surface-card: #ffffff;
+  --color-surface-subtle: #f3ecee;
+  --color-border-default: #e6dcdf;
+  --color-border-strong: #cdbcc1;
+
+  --color-text-primary: #1f1316;
+  --color-text-secondary: #5c474d;
+  --color-text-muted: #8a747a;
+
+  --font-sans: var(--font-inter), "Inter", Arial, sans-serif;
+  --font-heading: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", Arial, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", monospace;
+}
+
+body {
+  background-color: var(--color-surface-canvas);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-heading);
+}

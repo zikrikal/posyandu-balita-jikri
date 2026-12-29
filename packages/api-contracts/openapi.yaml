@@ -1,0 +1,1437 @@
+openapi: 3.1.0
+info:
+  title: Sistem Posyandu Balita REST API
+  version: 1.0.0
+  description: |
+    Kontrak API resmi untuk Sistem Posyandu Balita.
+    Digunakan bersama oleh Backend (Flask), Web (Next.js), dan Mobile (React Native Expo).
+    Seluruh endpoint bisnis berada di bawah prefix `/api/v1`.
+    Lihat juga `api-standards.md` untuk detail pagination, zona waktu (UTC / WIB), dan validasi.
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local development server
+  - url: https://api.posyandu.example.com/api/v1
+    description: Production server (HTTPS wajib)
+
+tags:
+  - name: System
+    description: Health check dan status layanan
+  - name: Auth
+    description: Autentikasi password, Face Recognition, refresh & logout
+  - name: Users
+    description: Profil dan manajemen pengguna / role
+  - name: Posyandu
+    description: Master data posyandu
+  - name: Cadres
+    description: Data kader dan penugasan posyandu
+  - name: Parents
+    description: Data orang tua / wali balita
+  - name: Children
+    description: Data balita
+  - name: Visits
+    description: Pencatatan kunjungan posyandu
+  - name: Measurements
+    description: Pengukuran antropometri balita
+  - name: Examinations
+    description: Pemeriksaan kesehatan balita
+  - name: Immunizations
+    description: Riwayat dan jadwal imunisasi balita
+  - name: Reports
+    description: Ringkasan dashboard dan rekap operasional
+  - name: Audit
+    description: Riwayat aktivitas dan perubahan data penting
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Cek kesehatan layanan API dan koneksi database
+      security: []
+      responses:
+        "200":
+          description: Layanan sehat dan terhubung ke database
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          service: { type: string, example: posyandu-balita-api }
+                          version: { type: string, example: v1 }
+                          status: { type: string, example: ok }
+                          database: { type: string, example: connected }
+        "503":
+          description: Koneksi database gagal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login menggunakan username/email dan password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, example: admin }
+                password: { type: string, format: password, example: secret123 }
+      responses:
+        "200":
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AuthTokenData" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/face/register:
+    post:
+      tags: [Auth]
+      summary: Registrasi template wajah pengguna (wajib consent eksplisit)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image, consent_accepted, consent_version]
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: Citra wajah (JPEG/PNG, maks 5 MB)
+                consent_accepted: { type: boolean, example: true }
+                consent_version: { type: string, example: "1.0" }
+      responses:
+        "201":
+          description: Template wajah terenkripsi berhasil disimpan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/FaceTemplateSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /auth/face/verify:
+    post:
+      tags: [Auth]
+      summary: Verifikasi wajah untuk login atau autentikasi tambahan
+      security: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [identifier, image]
+              properties:
+                identifier: { type: string, example: kader01 }
+                image:
+                  type: string
+                  format: binary
+                  description: Citra wajah (JPEG/PNG, maks 5 MB)
+      responses:
+        "200":
+          description: Verifikasi wajah berhasil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AuthTokenData" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/face/template:
+    delete:
+      tags: [Auth]
+      summary: Hapus / revoke template biometrik wajah milik sendiri
+      responses:
+        "200":
+          description: Template wajah berhasil dihapus/dicabut
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuccessEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Perbarui access token menggunakan refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Token berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AuthTokenData" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout dan revoke refresh token aktif
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Logout berhasil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuccessEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Ambil profil pengguna yang sedang login
+      responses:
+        "200":
+          description: Profil pengguna
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /users:
+    get:
+      tags: [Users]
+      summary: Daftar pengguna (khusus admin)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/SortBy"
+        - $ref: "#/components/parameters/SortOrder"
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive, suspended] }
+        - name: role
+          in: query
+          schema: { type: string, enum: [admin, petugas_kesehatan, kader] }
+      responses:
+        "200":
+          description: Daftar pengguna
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Users]
+      summary: Tambah pengguna baru (khusus admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserCreateRequest" }
+      responses:
+        "201":
+          description: Pengguna berhasil dibuat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ResourceId"
+    get:
+      tags: [Users]
+      summary: Detail pengguna
+      responses:
+        "200":
+          description: Detail pengguna
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Users]
+      summary: Perbarui data pengguna atau status/role (khusus admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserUpdateRequest" }
+      responses:
+        "200":
+          description: Pengguna berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /posyandu:
+    get:
+      tags: [Posyandu]
+      summary: Daftar posyandu
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/SortBy"
+        - $ref: "#/components/parameters/SortOrder"
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive] }
+      responses:
+        "200":
+          description: Daftar posyandu
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Posyandu" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Posyandu]
+      summary: Tambah posyandu (khusus admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PosyanduRequest" }
+      responses:
+        "201":
+          description: Posyandu berhasil ditambahkan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Posyandu" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /posyandu/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ResourceId"
+    get:
+      tags: [Posyandu]
+      summary: Detail posyandu
+      responses:
+        "200":
+          description: Detail posyandu
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Posyandu" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Posyandu]
+      summary: Perbarui data posyandu (khusus admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PosyanduRequest" }
+      responses:
+        "200":
+          description: Posyandu berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Posyandu" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /cadres:
+    get:
+      tags: [Cadres]
+      summary: Daftar kader dan penugasan posyandu
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Search"
+        - name: posyandu_id
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive] }
+      responses:
+        "200":
+          description: Daftar kader
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Cadre" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Cadres]
+      summary: Tugaskan user sebagai kader di posyandu (khusus admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CadreRequest" }
+      responses:
+        "201":
+          description: Penugasan kader berhasil dibuat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Cadre" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /cadres/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ResourceId"
+    put:
+      tags: [Cadres]
+      summary: Perbarui penugasan kader (khusus admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CadreRequest" }
+      responses:
+        "200":
+          description: Penugasan kader diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Cadre" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /parents:
+    get:
+      tags: [Parents]
+      summary: Daftar orang tua / wali
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/SortBy"
+        - $ref: "#/components/parameters/SortOrder"
+      responses:
+        "200":
+          description: Daftar orang tua/wali
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Parent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Parents]
+      summary: Tambah data orang tua / wali
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ParentRequest" }
+      responses:
+        "201":
+          description: Data orang tua/wali berhasil ditambahkan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Parent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /parents/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ResourceId"
+    get:
+      tags: [Parents]
+      summary: Detail orang tua / wali
+      responses:
+        "200":
+          description: Detail orang tua/wali
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Parent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Parents]
+      summary: Perbarui data orang tua / wali
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ParentRequest" }
+      responses:
+        "200":
+          description: Data orang tua/wali berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Parent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /children:
+    get:
+      tags: [Children]
+      summary: Daftar balita
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/SortBy"
+        - $ref: "#/components/parameters/SortOrder"
+        - name: posyandu_id
+          in: query
+          schema: { type: integer }
+        - name: parent_id
+          in: query
+          schema: { type: integer }
+        - name: gender
+          in: query
+          schema: { type: string, enum: [L, P] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, graduated, moved, deceased] }
+      responses:
+        "200":
+          description: Daftar balita
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Child" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Children]
+      summary: Tambah data balita
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChildRequest" }
+      responses:
+        "201":
+          description: Data balita berhasil ditambahkan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Child" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /children/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ResourceId"
+    get:
+      tags: [Children]
+      summary: Detail balita
+      responses:
+        "200":
+          description: Detail balita
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Child" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Children]
+      summary: Perbarui data balita
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChildRequest" }
+      responses:
+        "200":
+          description: Data balita berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Child" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [Children]
+      summary: Soft delete data balita (khusus admin)
+      responses:
+        "200":
+          description: Data balita dinonaktifkan (soft delete)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuccessEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /visits:
+    get:
+      tags: [Visits]
+      summary: Daftar kunjungan posyandu
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - name: child_id
+          in: query
+          schema: { type: integer }
+        - name: posyandu_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Daftar kunjungan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Visit" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Visits]
+      summary: Catat kunjungan posyandu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VisitRequest" }
+      responses:
+        "201":
+          description: Kunjungan berhasil dicatat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Visit" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /measurements:
+    get:
+      tags: [Measurements]
+      summary: Riwayat pengukuran antropometri balita
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - name: child_id
+          in: query
+          schema: { type: integer }
+        - name: posyandu_id
+          in: query
+          schema: { type: integer }
+        - name: visit_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Daftar pengukuran
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Measurement" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Measurements]
+      summary: Tambah catatan pengukuran (atau koreksi tercatat)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeasurementRequest" }
+      responses:
+        "201":
+          description: Pengukuran berhasil dicatat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Measurement" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /examinations:
+    get:
+      tags: [Examinations]
+      summary: Riwayat pemeriksaan kesehatan balita
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - name: child_id
+          in: query
+          schema: { type: integer }
+        - name: visit_id
+          in: query
+          schema: { type: integer }
+        - name: nutrition_status
+          in: query
+          schema: { $ref: "#/components/schemas/NutritionStatus" }
+        - name: referral_required
+          in: query
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Daftar pemeriksaan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Examination" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Examinations]
+      summary: Tambah pemeriksaan kesehatan (admin/petugas kesehatan)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExaminationRequest" }
+      responses:
+        "201":
+          description: Pemeriksaan berhasil dicatat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Examination" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /immunizations:
+    get:
+      tags: [Immunizations]
+      summary: Riwayat imunisasi balita
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - name: child_id
+          in: query
+          schema: { type: integer }
+        - name: vaccine_name
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Daftar imunisasi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Immunization" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Immunizations]
+      summary: Catat pemberian imunisasi (admin/petugas kesehatan)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImmunizationRequest" }
+      responses:
+        "201":
+          description: Imunisasi berhasil dicatat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Immunization" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /reports/summary:
+    get:
+      tags: [Reports]
+      summary: Ringkasan indikator dashboard operasional
+      parameters:
+        - name: posyandu_id
+          in: query
+          schema: { type: integer }
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+      responses:
+        "200":
+          description: Ringkasan dashboard
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ReportSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /reports/visits:
+    get:
+      tags: [Reports]
+      summary: Rekap kunjungan per posyandu dan periode
+      parameters:
+        - name: posyandu_id
+          in: query
+          schema: { type: integer }
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: Rekap kunjungan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/VisitReportRow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: Daftar audit log perubahan data penting (khusus admin)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - name: entity_type
+          in: query
+          schema: { type: string }
+        - name: action
+          in: query
+          schema: { type: string }
+        - name: user_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Daftar audit log
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/AuditLog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+    Search:
+      name: search
+      in: query
+      schema: { type: string }
+    SortBy:
+      name: sort_by
+      in: query
+      schema: { type: string }
+      description: Wajib termasuk allowlist kolom pada endpoint terkait
+    SortOrder:
+      name: sort_order
+      in: query
+      schema: { type: string, enum: [asc, desc], default: desc }
+    DateFrom:
+      name: date_from
+      in: query
+      schema: { type: string, format: date }
+    DateTo:
+      name: date_to
+      in: query
+      schema: { type: string, format: date }
+
+  responses:
+    Unauthorized:
+      description: Token tidak valid/tidak ada atau kredensial salah
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Forbidden:
+      description: Tidak memiliki hak akses (role/permission)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    NotFound:
+      description: Resource tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Conflict:
+      description: Konflik duplikasi data unik
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    ValidationError:
+      description: Validasi input gagal
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    TooManyRequests:
+      description: Melebihi batas percobaan permintaan
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: {}
+
+    PaginatedEnvelope:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: { type: array, items: {} }
+        meta: { $ref: "#/components/schemas/PaginationMeta" }
+
+    ErrorEnvelope:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, const: false }
+        message: { type: string }
+        errors: { type: object, additionalProperties: true }
+
+    PaginationMeta:
+      type: object
+      required: [page, per_page, total, total_pages]
+      properties:
+        page: { type: integer, example: 1 }
+        per_page: { type: integer, example: 10 }
+        total: { type: integer, example: 42 }
+        total_pages: { type: integer, example: 5 }
+        sort_by: { type: string, example: created_at }
+        sort_order: { type: string, enum: [asc, desc], example: desc }
+
+    AuthTokenData:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, example: 900, description: Masa berlaku access token dalam detik }
+        user: { $ref: "#/components/schemas/User" }
+
+    FaceTemplateSummary:
+      type: object
+      properties:
+        id: { type: integer }
+        model_name: { type: string }
+        model_version: { type: string }
+        quality_score: { type: number, minimum: 0, maximum: 1, nullable: true }
+        consent_given_at: { type: string, format: date-time }
+        consent_version: { type: string }
+        is_active: { type: boolean }
+        expires_at: { type: string, format: date-time, nullable: true }
+
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        username: { type: string }
+        email: { type: string, format: email, nullable: true }
+        phone: { type: string, nullable: true }
+        status: { type: string, enum: [active, inactive, suspended] }
+        roles: { type: array, items: { type: string } }
+        last_login_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    UserCreateRequest:
+      type: object
+      required: [name, username, password, roles]
+      properties:
+        name: { type: string, maxLength: 120 }
+        username: { type: string, minLength: 3, maxLength: 60, pattern: "^[a-z0-9._-]+$" }
+        email: { type: string, format: email, nullable: true }
+        phone: { type: string, maxLength: 25, nullable: true }
+        password: { type: string, format: password, minLength: 8 }
+        roles: { type: array, items: { type: string, enum: [admin, petugas_kesehatan, kader] }, minItems: 1 }
+
+    UserUpdateRequest:
+      type: object
+      properties:
+        name: { type: string, maxLength: 120 }
+        email: { type: string, format: email, nullable: true }
+        phone: { type: string, maxLength: 25, nullable: true }
+        status: { type: string, enum: [active, inactive, suspended] }
+        roles: { type: array, items: { type: string, enum: [admin, petugas_kesehatan, kader] }, minItems: 1 }
+
+    Posyandu:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        address: { type: string }
+        rt_rw: { type: string, nullable: true }
+        kelurahan: { type: string, nullable: true }
+        kecamatan: { type: string, nullable: true }
+        status: { type: string, enum: [active, inactive] }
+        created_at: { type: string, format: date-time }
+
+    PosyanduRequest:
+      type: object
+      required: [code, name, address]
+      properties:
+        code: { type: string, maxLength: 30 }
+        name: { type: string, maxLength: 120 }
+        address: { type: string, maxLength: 255 }
+        rt_rw: { type: string, maxLength: 20, nullable: true }
+        kelurahan: { type: string, maxLength: 80, nullable: true }
+        kecamatan: { type: string, maxLength: 80, nullable: true }
+        status: { type: string, enum: [active, inactive], default: active }
+
+    Cadre:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        user_name: { type: string }
+        posyandu_id: { type: integer }
+        posyandu_name: { type: string }
+        position: { type: string, enum: [ketua, sekretaris, bendahara, anggota] }
+        assigned_from: { type: string, format: date }
+        assigned_until: { type: string, format: date, nullable: true }
+        status: { type: string, enum: [active, inactive] }
+
+    CadreRequest:
+      type: object
+      required: [user_id, posyandu_id, assigned_from]
+      properties:
+        user_id: { type: integer }
+        posyandu_id: { type: integer }
+        position: { type: string, enum: [ketua, sekretaris, bendahara, anggota], default: anggota }
+        assigned_from: { type: string, format: date }
+        assigned_until: { type: string, format: date, nullable: true }
+        status: { type: string, enum: [active, inactive], default: active }
+
+    Parent:
+      type: object
+      properties:
+        id: { type: integer }
+        nik: { type: string, pattern: "^[0-9]{16}$", nullable: true }
+        full_name: { type: string }
+        relationship: { type: string, enum: [ibu, ayah, wali] }
+        phone: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        rt_rw: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    ParentRequest:
+      type: object
+      required: [full_name, relationship]
+      properties:
+        nik: { type: string, pattern: "^[0-9]{16}$", nullable: true }
+        full_name: { type: string, maxLength: 120 }
+        relationship: { type: string, enum: [ibu, ayah, wali] }
+        phone: { type: string, maxLength: 25, nullable: true }
+        address: { type: string, maxLength: 255, nullable: true }
+        rt_rw: { type: string, maxLength: 20, nullable: true }
+
+    Child:
+      type: object
+      properties:
+        id: { type: integer }
+        parent_id: { type: integer }
+        posyandu_id: { type: integer }
+        nik: { type: string, pattern: "^[0-9]{16}$", nullable: true }
+        full_name: { type: string }
+        birth_date: { type: string, format: date }
+        gender: { type: string, enum: [L, P] }
+        birth_weight_kg: { type: number, nullable: true }
+        birth_length_cm: { type: number, nullable: true }
+        birth_order: { type: integer, nullable: true }
+        status: { type: string, enum: [active, graduated, moved, deceased] }
+        created_at: { type: string, format: date-time }
+
+    ChildRequest:
+      type: object
+      required: [parent_id, posyandu_id, full_name, birth_date, gender]
+      properties:
+        parent_id: { type: integer }
+        posyandu_id: { type: integer }
+        nik: { type: string, pattern: "^[0-9]{16}$", nullable: true }
+        full_name: { type: string, maxLength: 120 }
+        birth_date: { type: string, format: date }
+        gender: { type: string, enum: [L, P] }
+        birth_weight_kg: { type: number, minimum: 0.3, maximum: 10.0, nullable: true }
+        birth_length_cm: { type: number, minimum: 20.0, maximum: 70.0, nullable: true }
+        birth_order: { type: integer, minimum: 1, nullable: true }
+        status: { type: string, enum: [active, graduated, moved, deceased], default: active }
+
+    Visit:
+      type: object
+      properties:
+        id: { type: integer }
+        child_id: { type: integer }
+        posyandu_id: { type: integer }
+        cadre_id: { type: integer, nullable: true }
+        recorded_by: { type: integer }
+        visit_date: { type: string, format: date }
+        notes: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    VisitRequest:
+      type: object
+      required: [child_id, posyandu_id, visit_date]
+      properties:
+        child_id: { type: integer }
+        posyandu_id: { type: integer }
+        cadre_id: { type: integer, nullable: true }
+        visit_date: { type: string, format: date }
+        notes: { type: string, nullable: true }
+
+    Measurement:
+      type: object
+      properties:
+        id: { type: integer }
+        child_id: { type: integer }
+        visit_id: { type: integer, nullable: true }
+        posyandu_id: { type: integer }
+        recorded_by: { type: integer }
+        weight_kg: { type: number, example: 9.45 }
+        height_cm: { type: number, example: 74.2 }
+        measurement_position: { type: string, enum: [terlentang, berdiri] }
+        head_circumference_cm: { type: number, nullable: true, example: 44.5 }
+        measured_at: { type: string, format: date-time }
+        correction_of_id: { type: integer, nullable: true }
+        correction_reason: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+
+    MeasurementRequest:
+      type: object
+      required: [child_id, posyandu_id, weight_kg, height_cm, measurement_position, measured_at]
+      properties:
+        child_id: { type: integer }
+        visit_id: { type: integer, nullable: true }
+        posyandu_id: { type: integer }
+        weight_kg: { type: number, minimum: 0.5, maximum: 50.0 }
+        height_cm: { type: number, minimum: 30.0, maximum: 150.0 }
+        measurement_position: { type: string, enum: [terlentang, berdiri] }
+        head_circumference_cm: { type: number, minimum: 20.0, maximum: 70.0, nullable: true }
+        measured_at: { type: string, format: date-time }
+        correction_of_id: { type: integer, nullable: true }
+        correction_reason: { type: string, minLength: 5, maxLength: 255, nullable: true }
+        notes: { type: string, nullable: true }
+
+    NutritionStatus:
+      type: string
+      enum: [gizi_baik, gizi_kurang, gizi_buruk, gizi_lebih, risiko_stunting, belum_dinilai]
+
+    Examination:
+      type: object
+      properties:
+        id: { type: integer }
+        child_id: { type: integer }
+        visit_id: { type: integer, nullable: true }
+        examiner_id: { type: integer }
+        examined_at: { type: string, format: date-time }
+        complaint: { type: string, nullable: true }
+        findings: { type: string }
+        nutrition_status: { $ref: "#/components/schemas/NutritionStatus" }
+        follow_up: { type: string, nullable: true }
+        referral_required: { type: boolean }
+
+    ExaminationRequest:
+      type: object
+      required: [child_id, examined_at, findings]
+      properties:
+        child_id: { type: integer }
+        visit_id: { type: integer, nullable: true }
+        examined_at: { type: string, format: date-time }
+        complaint: { type: string, nullable: true }
+        findings: { type: string }
+        nutrition_status: { $ref: "#/components/schemas/NutritionStatus" }
+        follow_up: { type: string, nullable: true }
+        referral_required: { type: boolean, default: false }
+
+    Immunization:
+      type: object
+      properties:
+        id: { type: integer }
+        child_id: { type: integer }
+        visit_id: { type: integer, nullable: true }
+        officer_id: { type: integer }
+        vaccine_name: { type: string }
+        dose_number: { type: integer, nullable: true }
+        batch_number: { type: string, nullable: true }
+        administered_at: { type: string, format: date }
+        next_due_date: { type: string, format: date, nullable: true }
+        notes: { type: string, nullable: true }
+
+    ImmunizationRequest:
+      type: object
+      required: [child_id, vaccine_name, administered_at]
+      properties:
+        child_id: { type: integer }
+        visit_id: { type: integer, nullable: true }
+        vaccine_name: { type: string, maxLength: 80 }
+        dose_number: { type: integer, minimum: 1, nullable: true }
+        batch_number: { type: string, maxLength: 60, nullable: true }
+        administered_at: { type: string, format: date }
+        next_due_date: { type: string, format: date, nullable: true }
+        notes: { type: string, nullable: true }
+
+    ReportSummary:
+      type: object
+      properties:
+        total_children: { type: integer }
+        total_posyandu: { type: integer }
+        total_cadres: { type: integer }
+        total_visits: { type: integer }
+        total_measurements: { type: integer }
+        total_immunizations: { type: integer }
+        nutrition_breakdown:
+          type: object
+          additionalProperties: { type: integer }
+
+    VisitReportRow:
+      type: object
+      properties:
+        posyandu_id: { type: integer }
+        posyandu_name: { type: string }
+        period: { type: string, example: "2026-12" }
+        total_visits: { type: integer }
+        unique_children: { type: integer }
+        measurements_count: { type: integer }
+        immunizations_count: { type: integer }
+
+    AuditLog:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer, nullable: true }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: string, nullable: true }
+        before_data: { type: object, nullable: true, additionalProperties: true }
+        after_data: { type: object, nullable: true, additionalProperties: true }
+        ip_address: { type: string, nullable: true }
+        request_id: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }

@@ -38,6 +38,7 @@ services/api/.ruff_cache/
 .env.*.local
 *.pem
 *.secret
+ghp.text
 
 # Logs & OS
 *.log
